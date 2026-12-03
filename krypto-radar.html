@@ -32,6 +32,7 @@ tr.c{cursor:pointer}
   <div class="row" id="coins"></div>
   <div class="row" id="tfs"></div>
   <div class="row" id="inds"></div>
+  <div class="row" id="tools"></div><div id="hint" class="mu"></div>
   <div class="box"><canvas id="cv"></canvas>
     <div class="ctl"><span>Letzte Kerzen: <b id="nn"></b></span>
       <span><button id="zm">−</button> <button id="zp">+</button></span></div>
@@ -40,16 +41,29 @@ tr.c{cursor:pointer}
 </section>
 
 <section id="scan" class="hide">
+  <div class="row" id="stfs"></div>
   <div class="box"><table id="tb"></table></div>
-  <p class="mu">Basis: 1h-Kerzen. Score = EMA-Trend + RSI. Keine Anlageberatung.</p>
+  <p class="mu">Basis: gewählter Zeitrahmen. Score = EMA-Trend + RSI. Keine Anlageberatung.</p>
 </section>
 
 <script>
+const $=id=>document.getElementById(id);
 const COINS=['BTC','ETH','SOL','BNB','XRP','ADA','DOGE'];
 const TFS=[['5m','5m'],['15m','15m'],['1h','1h'],['4h','4h'],['1T','1d']];
-const S={coin:'BTC',tf:'1h',n:100,ind:{ema:1,rsi:1,vol:1}};
+const S={coin:'BTC',tf:'1h',stf:'1h',n:100,ind:{ema:1,rsi:1,vol:1,sr:1,tl:1},tool:null,dr:{}};
+try{S.dr=JSON.parse(localStorage.getItem('kr_dr')||'{}')}catch(e){}
+const save=()=>{try{localStorage.setItem('kr_dr',JSON.stringify(S.dr))}catch(e){}};
+const key=()=>S.coin+'_'+S.tf;let G=null,pend=null;
+const hint=t=>{$('hint').textContent=t};
+function piv(v,k){const H=[],L=[];for(let i=k;i<v.length-k;i++){let h=1,l=1;for(let j=1;j<=k;j++){if(v[i].h<=v[i-j].h||v[i].h<=v[i+j].h)h=0;if(v[i].l>=v[i-j].l||v[i].l>=v[i+j].l)l=0}if(h)H.push(i);if(l)L.push(i)}return{H,L}}
+function levels(v,P,last){
+  const pts=[...P.H.map(i=>v[i].h),...P.L.map(i=>v[i].l)].sort((a,b)=>a-b),cl=[];
+  pts.forEach(p=>{const c=cl.find(c=>Math.abs(c.p-p)/p<.004);if(c){c.p=(c.p*c.n+p)/(c.n+1);c.n++}else cl.push({p,n:1})});
+  const g=cl.filter(c=>c.n>=2);
+  return[...g.filter(c=>c.p>last).sort((a,b)=>a.p-b.p).slice(0,3),...g.filter(c=>c.p<=last).sort((a,b)=>b.p-a.p).slice(0,3)];
+}
 const HOSTS=['https://data-api.binance.vision','https://api.binance.com'];
-const $=id=>document.getElementById(id);
+
 
 async function klines(sym,tf,limit){
   for(const h of HOSTS){
@@ -90,6 +104,7 @@ function draw(d){
   let hi=Math.max(...v.map(k=>k.h)),lo=Math.min(...v.map(k=>k.l));
   const pd=(hi-lo)*.05;hi+=pd;lo-=pd;
   const Y=p=>ph*(1-(p-lo)/(hi-lo)),X=i=>(i+.5)*cw;
+  const dt=d[1].t-d[0].t;G={W,pr,ph,cw,lo,hi,t0:v[0].t,dt};
   x.font='11px system-ui';x.textBaseline='middle';
   for(let i=0;i<=4;i++){
     const p=lo+(hi-lo)*i/4,y=Y(p);
@@ -116,6 +131,13 @@ function draw(d){
   const last=cl.at(-1),ly=Y(last);
   x.setLineDash([5,4]);x.strokeStyle='#7b9bff';x.beginPath();x.moveTo(0,ly);x.lineTo(W-pr,ly);x.stroke();x.setLineDash([]);
   x.fillStyle='#7b9bff';x.fillRect(W-pr,ly-10,pr,20);x.fillStyle='#0f1621';x.fillText(fmt(last),W-pr+4,ly);
+  const ln=(x1,y1,x2,y2,c,da)=>{x.strokeStyle=c;x.lineWidth=1.5;x.setLineDash(da||[]);x.beginPath();x.moveTo(x1,y1);x.lineTo(x2,y2);x.stroke();x.setLineDash([]);x.lineWidth=1};
+  x.save();x.beginPath();x.rect(0,0,W-pr,ph);x.clip();
+  const P=piv(v,4);
+  if(S.ind.sr)levels(v,P,last).forEach(c=>{if(c.p<lo||c.p>hi)return;const up=c.p>last,col=up?'#ff5f8a':'#26d9a0';ln(0,Y(c.p),W-pr,Y(c.p),col,[6,4]);x.fillStyle=col;x.fillText((up?'R ':'S ')+fmt(c.p),4,Y(c.p)-7)});
+  if(S.ind.tl){const tl=(ix,k,ok,col)=>{if(ix.length<2)return;const a=ix.at(-2),b=ix.at(-1);if(!ok(v[b][k],v[a][k]))return;const m=(v[b][k]-v[a][k])/(b-a);ln(X(a),Y(v[a][k]),X(n+2),Y(v[b][k]+m*(n+2-b)),col)};tl(P.L,'l',(p,q)=>p>q,'#26d9a0');tl(P.H,'h',(p,q)=>p<q,'#ff5f8a')}
+  (S.dr[key()]||[]).forEach(o=>{if(o.k==='h')ln(0,Y(o.p),W-pr,Y(o.p),'#f5c542');else{const i1=(o.t1-v[0].t)/dt,i2=(o.t2-v[0].t)/dt;if(i1===i2)return;const m=(o.p2-o.p1)/(i2-i1),ie=(W-pr)/cw;ln(X(i1),Y(o.p1),ie,Y(o.p1+m*(ie-.5-i1)),'#f5c542')}});
+  x.restore();
   if(S.ind.rsi){
     const y0=ph+8,h=rh-8,Yr=q=>y0+h*(1-q/100);
     x.strokeStyle='#27344a';x.strokeRect(0,y0,W-pr,h);
@@ -139,7 +161,7 @@ async function load(){
 async function scan(){
   $('tb').innerHTML='<tr><td class="mu">lädt …</td></tr>';
   try{
-    const res=await Promise.all(COINS.map(async c=>{const d=await klines(c,'1h',100);return{c,p:d.at(-1).c,ch:(d.at(-1).c/d.at(-25).c-1)*100,...score(d)}}));
+    const res=await Promise.all(COINS.map(async c=>{const d=await klines(c,S.stf,100);const per=Math.max(1,Math.round(864e5/(d[1].t-d[0].t)));return{c,p:d.at(-1).c,ch:(d.at(-1).c/d.at(-1-per).c-1)*100,...score(d)}}));
     res.sort((a,b)=>b.s-a.s);
     $('tb').innerHTML='<tr><th>Coin</th><th>Preis</th><th>24h</th><th>Score</th></tr>'+res.map(r=>
       `<tr class="c" data-c="${r.c}"><td><b>${r.c}</b><br><span class="mu">${r.label}</span></td><td>${fmt(r.p)}</td><td class="${r.ch>=0?'up':'dn'}">${r.ch.toFixed(2)}%</td><td class="${r.s>=40?'up':r.s<=-40?'dn':''}">${r.s}</td></tr>`).join('');
@@ -150,13 +172,29 @@ function bar(id,items,key,multi){
   $(id).innerHTML=items.map(([l,v])=>`<button data-v="${v}" class="${multi?S.ind[v]:S[key]===v?'on':''}">${l}</button>`).join('');
   document.querySelectorAll('#'+id+' button').forEach(b=>b.onclick=()=>{
     if(multi){S.ind[b.dataset.v]^=1}else S[key]=b.dataset.v;
-    bar(id,items,key,multi);multi&&cache?draw(cache):load();
+    bar(id,items,key,multi);multi&&cache?draw(cache):(id==='stfs'?scan():load());
   });
   if(multi)document.querySelectorAll('#'+id+' button').forEach(b=>b.classList.toggle('on',!!S.ind[b.dataset.v]));
 }
+function tools(){
+  $('tools').innerHTML=[['Linie','h'],['Trend','t'],['Löschen','x']].map(([l,v])=>`<button data-v="${v}" class="${S.tool===v?'on':''}">${l}</button>`).join('');
+  document.querySelectorAll('#tools button').forEach(b=>b.onclick=()=>{const v=b.dataset.v;pend=null;
+    if(v==='x'){S.dr[key()]=[];save();hint('Zeichnungen gelöscht');cache&&draw(cache)}
+    else{S.tool=S.tool===v?null:v;hint(S.tool==='h'?'Tippe in den Chart: waagerechte Linie':S.tool==='t'?'Tippe den Startpunkt der Trendlinie':'')}
+    tools()});
+}
+$('cv').addEventListener('click',e=>{
+  if(!S.tool||!G)return;const r=$('cv').getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top;
+  if(px>G.W-G.pr||py>G.ph)return;
+  const p=G.lo+(G.hi-G.lo)*(1-py/G.ph),t=G.t0+(px/G.cw-.5)*G.dt,k=key();S.dr[k]=S.dr[k]||[];
+  if(S.tool==='h'){S.dr[k].push({k:'h',p});save();cache&&draw(cache)}
+  else if(!pend){pend={t,p};hint('Tippe den zweiten Punkt')}
+  else{S.dr[k].push({k:'t',t1:pend.t,p1:pend.p,t2:t,p2:p});pend=null;hint('Trendlinie gesetzt');save();cache&&draw(cache)}
+});
 function ui(){
-  bar('coins',COINS.map(c=>[c,c]),'coin');bar('tfs',TFS,'tf');
-  bar('inds',[['EMA 9/21/50','ema'],['RSI','rsi'],['Volumen','vol']],'',true);
+  tools();
+  bar('coins',COINS.map(c=>[c,c]),'coin');bar('tfs',TFS,'tf');bar('stfs',TFS.slice(2),'stf');
+  bar('inds',[['EMA 9/21/50','ema'],['RSI','rsi'],['Volumen','vol'],['Auto S/R','sr'],['Trendlinien','tl']],'',true);
   $('nn').textContent=S.n;
 }
 $('zm').onclick=()=>{S.n=Math.min(200,S.n+20);$('nn').textContent=S.n;cache&&draw(cache)};
